@@ -584,3 +584,51 @@ module.exports = {
     await queryInterface.bulkDelete('categories', null, {});
   }
 };
+
+if (require.main === module) {
+  const pool = require('../config/db');
+
+  const runSeeder = async () => {
+    try {
+      // Panggil fungsi up bawaan seeder
+      await module.exports.up({
+        bulkInsert: async (tableName, data) => {
+          if (tableName === 'categories') {
+            for (const item of data) {
+              await pool.query(
+                `INSERT INTO categories (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`,
+                [item.id, item.name]
+              );
+            }
+          } else if (tableName === 'recipes') {
+            for (const item of data) {
+              await pool.query(
+                `INSERT INTO recipes (category_id, name, origin_region, cooking_time_minutes, servings, difficulty, description, ingredients, instructions)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+                [
+                  item.category_id,
+                  item.name,
+                  item.origin_region,
+                  item.cooking_time_minutes,
+                  item.servings,
+                  item.difficulty,
+                  item.description,
+                  JSON.stringify(item.ingredients),
+                  JSON.stringify(item.instructions)
+                ]
+              );
+            }
+          }
+        }
+      });
+
+      console.log('Seeding 50 Data Resep Berhasil!');
+      process.exit(0);
+    } catch (err) {
+      console.error('Seeding Gagal:', err);
+      process.exit(1);
+    }
+  };
+
+  runSeeder();
+}
