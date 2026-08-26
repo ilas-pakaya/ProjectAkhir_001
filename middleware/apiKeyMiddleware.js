@@ -1,28 +1,36 @@
-const pool = require('../config/db');
+const db = require('../models');
 
 module.exports = async (req, res, next) => {
   const apiKey = req.headers['x-api-key'];
 
   if (!apiKey) {
-    return res.status(401).json({ error: 'Header x-api-key wajib disertakan' });
+    return res.status(401).json({
+      status: 'fail',
+      message: 'API Key (x-api-key) wajib disertakan pada Header'
+    });
   }
 
   try {
-    const query = `
-      SELECT k.key, u.id as user_id, u.email 
-      FROM api_keys k 
-      JOIN users u ON k.user_id = u.id 
-      WHERE k.key = $1 AND k.is_active = true
-    `;
-    const { rows } = await pool.query(query, [apiKey]);
+    const ApiKeyModel = db.apiKeys || db.ApiKey;
+    
+    // Memeriksa API Key pada kolom 'key'
+    const validKey = await ApiKeyModel.findOne({ 
+      where: { key: apiKey } 
+    });
 
-    if (rows.length === 0) {
-      return res.status(403).json({ error: 'API Key tidak valid atau tidak aktif' });
+    if (!validKey) {
+      return res.status(403).json({
+        status: 'fail',
+        message: 'API Key tidak valid atau tidak terdaftar'
+      });
     }
 
-    req.developer = rows[0];
     next();
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      message: 'Gagal memverifikasi API Key',
+      error: error.message
+    });
   }
 };

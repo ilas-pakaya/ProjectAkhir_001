@@ -2,14 +2,26 @@ const { DataTypes } = require('sequelize');
 
 module.exports = (sequelize) => {
   const ApiKey = sequelize.define('ApiKey', {
-    key: {
-      type: DataTypes.STRING(100),
-      allowNull: false,
-      unique: true
+    id: {
+      type: DataTypes.INTEGER,
+      primaryKey: true,
+      autoIncrement: true
     },
-    name: {
-      type: DataTypes.STRING(100),
-      defaultValue: 'default'
+    nama: {
+      type: DataTypes.STRING,
+      allowNull: true
+    },
+    email: {
+      type: DataTypes.STRING,
+      allowNull: true
+    },
+    password: {
+      type: DataTypes.STRING,
+      allowNull: true
+    },
+    key: {
+      type: DataTypes.STRING,
+      allowNull: false
     },
     is_active: {
       type: DataTypes.BOOLEAN,

@@ -1,140 +1,157 @@
-const pool = require('../config/db');
+const db = require('../models');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const crypto = require('node:crypto'); // Menggunakan node:crypto agar tidak konflik
 
-const registerUser = async (req, res) => {
+exports.getAllUsers = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const ApiKeyModel = db.apiKeys || db.ApiKey;
+    const users = await ApiKeyModel.findAll({
+      attributes: ['id', 'nama', 'email', 'key', 'is_active'] // Menyembunyikan password
+    });
+
+    res.status(200).json({
+      status: 'success',
+      total_data: users.length,
+      data: users
+    });
+  } catch (error) {
+    res.status(500).json({ status: 'error', message: error.message });
+  }
+};
+
+exports.getAllRecipes = async (req, res) => {
+  try {
+    const data = await (db.recipes || db.Recipe).findAll();
+    res.status(200).json({
+      status: 'success',
+      total_data: data.length,
+      data: data
+    });
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      message: 'Gagal mengambil data resep',
+      error: error.message
+    });
+  }
+};
+
+exports.getRecipeById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const recipe = await (db.recipes || db.Recipe).findByPk(id);
+
+    if (!recipe) {
+      return res.status(404).json({
+        status: 'fail',
+        message: `Resep dengan ID ${id} tidak ditemukan`
+      });
+    }
+
+    res.status(200).json({
+      status: 'success',
+      data: recipe
+    });
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      message: 'Gagal mengambil detail resep',
+      error: error.message
+    });
+  }
+};
+
+exports.registerUser = async (req, res) => {
+  try {
+    const nama = req.body.nama || req.body.name;
+    const { email, password } = req.body;
+
+    if (!nama || !email || !password) {
+      return res.status(400).json({
+        status: 'fail',
+        message: 'Nama, email, dan password wajib diisi'
+      });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
+    const generatedApiKey = 'rsp_' + crypto.randomBytes(16).toString('hex');
+    const ApiKeyModel = db.apiKeys || db.ApiKey;
 
-    const userQuery = 'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email';
-    const newUser = await pool.query(userQuery, [name, email, hashedPassword]);
+    if (ApiKeyModel && ApiKeyModel.sync) {
+      await ApiKeyModel.sync({ alter: true });
+    }
 
-    const apiKey = 'rsp_' + crypto.randomBytes(16).toString('hex');
-    await pool.query('INSERT INTO api_keys (user_id, key) VALUES ($1, $2)', [newUser.rows[0].id, apiKey]);
+    const newUserKey = await ApiKeyModel.create({
+      nama: nama,
+      email: email,
+      password: hashedPassword,
+      key: generatedApiKey,
+      is_active: true
+    });
 
     res.status(201).json({
+      status: 'success',
       message: 'Registrasi berhasil',
-      user: newUser.rows[0],
-      api_key: apiKey
+      data: {
+        id: newUserKey.id,
+        nama: newUserKey.nama,
+        email: newUserKey.email,
+        apiKey: newUserKey.key
+      }
     });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      message: 'Gagal melakukan registrasi ke database',
+      error: error.message
+    });
   }
 };
 
-const loginUser = async (req, res) => {
+exports.loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
-    const userResult = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
 
-    if (userResult.rows.length === 0) {
-      return res.status(401).json({ error: 'Email atau password salah' });
+    if (!email || !password) {
+      return res.status(400).json({
+        status: 'fail',
+        message: 'Email dan password wajib diisi'
+      });
     }
 
-    const user = userResult.rows[0];
-    const validPassword = await bcrypt.compare(password, user.password_hash);
+    const ApiKeyModel = db.apiKeys || db.ApiKey;
+    const user = await ApiKeyModel.findOne({ where: { email } });
 
-    if (!validPassword) {
-      return res.status(401).json({ error: 'Email atau password salah' });
+    if (!user) {
+      return res.status(404).json({
+        status: 'fail',
+        message: 'Email tidak terdaftar'
+      });
     }
 
-    const token = jwt.sign(
-      { id: user.id, email: user.email },
-      process.env.JWT_SECRET || 'secret123',
-      { expiresIn: process.env.JWT_EXPIRES || '1d' }
-    );
-
-    res.json({ message: 'Login berhasil', token });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-const getProfile = async (req, res) => {
-  try {
-    const userId = req.user?.id || req.user?.userId;
-    
-    const userQuery = 'SELECT id, name, email, created_at FROM users WHERE id = $1';
-    const keysQuery = 'SELECT id, key, name, is_active, created_at FROM api_keys WHERE user_id = $1';
-
-    const user = await pool.query(userQuery, [userId]);
-    const keys = await pool.query(keysQuery, [userId]);
-
-    res.json({
-      user: user.rows[0],
-      api_keys: keys.rows
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-const generateApiKey = async (req, res) => {
-  try {
-    const userId = req.user?.id || req.user?.userId;
-    
-    if (!userId) {
-      return res.status(401).json({ error: 'Unauthorized: ID User tidak ditemukan dalam token' });
+    const isPasswordValid = await bcrypt.compare(password, user.password);
+    if (!isPasswordValid) {
+      return res.status(401).json({
+        status: 'fail',
+        message: 'Password salah'
+      });
     }
 
-    const newKey = 'rsp_' + crypto.randomBytes(16).toString('hex');
-    const keyName = req.body.name || 'default';
-
-    await pool.query(
-      'INSERT INTO api_keys (user_id, key, name) VALUES ($1, $2, $3)',
-      [userId, newKey, keyName]
-    );
-
-    res.status(201).json({ message: 'API Key berhasil dibuat', api_key: newKey });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-};
-
-const getAllRecipes = async (req, res) => {
-  try {
-    const { search, region, category } = req.query;
-    let query = `
-      SELECT r.id, r.name, r.origin_region, r.cooking_time_minutes, r.servings, 
-             r.difficulty, r.description, r.ingredients, r.instructions, c.name as category_name
-      FROM recipes r
-      JOIN categories c ON r.category_id = c.id
-      WHERE 1=1
-    `;
-    const params = [];
-
-    if (search) {
-      params.push(`%${search}%`);
-      query += ` AND r.name ILIKE $${params.length}`;
-    }
-    if (region) {
-      params.push(`%${region}%`);
-      query += ` AND r.origin_region ILIKE $${params.length}`;
-    }
-    if (category) {
-      params.push(`%${category}%`);
-      query += ` AND c.name ILIKE $${params.length}`;
-    }
-
-    const { rows } = await pool.query(query, params);
-
-    res.json({
+    res.status(200).json({
       status: 'success',
-      accessed_by: req.developer ? req.developer.email : 'Public/Key Access',
-      total_data: rows.length,
-      data: rows
+      message: 'Login berhasil',
+      data: {
+        id: user.id,
+        nama: user.nama,
+        email: user.email,
+        apiKey: user.key
+      }
     });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+  } catch (error) {
+    res.status(500).json({
+      status: 'error',
+      message: 'Gagal melakukan login',
+      error: error.message
+    });
   }
-};
-
-module.exports = {
-  registerUser,
-  loginUser,
-  getProfile,
-  generateApiKey,
-  getAllRecipes
 };
